@@ -339,18 +339,9 @@ static int LayoutPopup(HDC hdc, bool paint, const MoonPhase& m)
 
     int y = POPUP_PAD;
 
-    // Phase name + days-to-next  (bold, black)
+    // Phase name
     wchar_t header[128];
-    if (m.daysToNext < 1.0)
-    {
-        StringCchPrintfW(header, ARRAYSIZE(header), L"%s  \u2022  %.0f hours until %s", m.phaseName, m.daysToNext * 24.0, m.nextMainName);
-    }
-    else
-    {
-        int wholeDays = (int)m.daysToNext;
-        int remHours  = (int)((m.daysToNext - wholeDays) * 24.0);
-        StringCchPrintfW(header, ARRAYSIZE(header), L"%s  \u2022  %d days, %d hours until %s", m.phaseName, wholeDays, remHours, m.nextMainName);
-    }
+    StringCchPrintfW(header, ARRAYSIZE(header), L"%s", m.phaseName);
     y += TextBlock(hdc, POPUP_PAD, y, iw, header, RGB(0, 0, 0), hBold, paint) + 4;
 
     // Age / illumination  (normal, dark grey)
@@ -378,10 +369,10 @@ static int LayoutPopup(HDC hdc, bool paint, const MoonPhase& m)
     }
     y += TextBlock(hdc, POPUP_PAD, y, iw, fullMoonInfo, RGB(90, 90, 90), hNorm, paint) + 6;
 
-    // Progress bar – fraction of current phase period elapsed (0% = just entered, 100% = about to transition)
+    // Progress bar – how far through the current game-phase bucket we are
     {
-        double phaseLen = SYNODIC_PERIOD / 4.0;
-        double progress = 1.0 - (m.daysToNext / phaseLen);
+        double totalH   = m.hoursFromPhaseStart + m.hoursToNextPhase;
+        double progress = (totalH > 0.0) ? (m.hoursFromPhaseStart / totalH) : 0.0;
         if (progress < 0.0) progress = 0.0;
         if (progress > 1.0) progress = 1.0;
 
@@ -708,12 +699,14 @@ static void DrawMoonChart(HDC hdc, RECT rc, const MoonPhase& m)
         DeleteObject(hWhi);
     }
 
-    // ---- Phase-progress marker – filled circle on the outer edge showing exact position ----
-    // Chart layout: Full Moon at top (0° CW), New Moon at bottom (180° CW).
-    // phaseFrac=0 → New Moon → 180°; phaseFrac=0.5 → Full Moon → 0°.
+    // ---- Phase-progress marker – filled circle on the outer edge showing game-phase position ----
+    // Placed within the current phase's 45° wedge, proportional to progress through that phase bucket.
     {
-        double markerCw = std::fmod(m.phaseFrac * 360.0 + 180.0, 360.0);
-        double markerRad = markerCw * PI / 180.0;
+        int    slot       = (m.phaseIndex + 4) % 8;
+        double totalH     = m.hoursFromPhaseStart + m.hoursToNextPhase;
+        double progress   = (totalH > 0.0) ? (m.hoursFromPhaseStart / totalH) : 0.0;
+        double markerCw   = slot * 45.0 - 22.5 + progress * 45.0;
+        double markerRad  = markerCw * PI / 180.0;
         int mx = cx + (int)(R * sin(markerRad));
         int my = cy - (int)(R * cos(markerRad));
         const int mr = 8;

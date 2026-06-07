@@ -27,16 +27,17 @@ static constexpr double SYNODIC_PERIOD = 29.53058867;
 
 struct MoonPhase
 {
-    double         age;              // days since last new moon (derived from phaseFrac)
-    double         phaseFrac;        // 0=new moon, 0.5=full moon  [0, 1)
-    double         illumination;     // fraction of disk lit        [0, 1]
-    int            phaseIndex;       // 0–7, game phase (Eastern-midnight based)
-    const wchar_t* phaseName;        // e.g. "Waxing Gibbous"
-    const wchar_t* nextMainName;     // e.g. "Full Moon"
-    double         daysToNext;       // days until next main phase (game calendar)
-    double         hoursToNextPhase; // hours until next of the 8 named phases
-    const wchar_t* nextPhaseName;    // name of the next 8-phase
-    std::time_t    nextFullMoonTime; // UTC time_t of the first day of the next full moon
+    double         age;                // days since last new moon (derived from phaseFrac)
+    double         phaseFrac;          // 0=new moon, 0.5=full moon  [0, 1)
+    double         illumination;       // fraction of disk lit        [0, 1]
+    int            phaseIndex;         // 0–7, game phase (Eastern-midnight based)
+    const wchar_t* phaseName;          // e.g. "Waxing Gibbous"
+    const wchar_t* nextMainName;       // e.g. "Full Moon"
+    double         daysToNext;         // days until next main phase (game calendar)
+    double         hoursToNextPhase;   // hours until next of the 8 named phases
+    double         hoursFromPhaseStart;// hours elapsed since this phase began
+    const wchar_t* nextPhaseName;      // name of the next 8-phase
+    std::time_t    nextFullMoonTime;   // UTC time_t of the first day of the next full moon
 };
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -273,22 +274,24 @@ inline MoonPhase ComputeMoonPhase()
 
     std::time_t todayMidnightUtc = PgEasternMidnightToUtc(estYear, estMonth, estDay);
 
-    // ── 2. Build a 35-day window ─────────────────────────────────────────────
-    // window[0] = today−1, window[1] = today, window[2] = today+1, …, window[34] = today+33
-    // 35 days guarantees the next full moon is always within the window.
-    static constexpr int WINDOW = 35;
+    // ── 2. Build a window with LOOKBACK days before today ────────────────────
+    // TODAY_IDX is the index for today; indices below it are past days.
+    // 35 forward days guarantees the next full moon is always within the window.
+    static constexpr int LOOKBACK  = 5;   // days before today; phases last ≤ 3 days
+    static constexpr int TODAY_IDX = LOOKBACK + 1; // = 6
+    static constexpr int WINDOW    = TODAY_IDX + 34;
     PgDayInfo days[WINDOW];
 
     double jdBase = PgToJD(estYear, estMonth, estDay); // JD at midnight today (Eastern)
     for (int i = 0; i < WINDOW; i++)
     {
-        double pa          = PgPhaseAngle(jdBase + (i - 1));
+        double pa            = PgPhaseAngle(jdBase + (i - TODAY_IDX));
         days[i].illumination = PgIllumination(pa);
         days[i].isWaning     = PgIsWaning(pa);
     }
     PgAssignPhases(days, WINDOW);
 
-    int todayPhase = days[1].phaseIndex; // window[1] = today
+    int todayPhase = days[TODAY_IDX].phaseIndex;
 
     // ── 3. Continuous values at the exact current moment ─────────────────────
     double jdNow     = UNIX_EPOCH_JD + (double)now / 86400.0;
@@ -299,11 +302,11 @@ inline MoonPhase ComputeMoonPhase()
     // ── 4. Next change among the 8 phases ────────────────────────────────────
     int nextPhaseOffset = -1;
     int nextPhaseIdx    = -1;
-    for (int i = 2; i < WINDOW; i++)
+    for (int i = TODAY_IDX + 1; i < WINDOW; i++)
     {
         if (days[i].phaseIndex != todayPhase)
         {
-            nextPhaseOffset = i - 1;   // days from today
+            nextPhaseOffset = i - TODAY_IDX;   // days from today
             nextPhaseIdx    = days[i].phaseIndex;
             break;
         }
@@ -317,17 +320,30 @@ inline MoonPhase ComputeMoonPhase()
         hoursToNextPhase = secs / 3600.0;
     }
 
+    // ── 4b. Phase start – scan backward to find first day of this phase ───────
+    int phaseStartOffset = 0; // days before today that the phase began
+    for (int back = 1; back <= LOOKBACK; ++back)
+    {
+        if (days[TODAY_IDX - back].phaseIndex == todayPhase)
+            phaseStartOffset = back;
+        else
+            break;
+    }
+    std::time_t phaseStartUtc   = todayMidnightUtc - (std::time_t)phaseStartOffset * 86400;
+    double hoursFromPhaseStart  = std::difftime(now, phaseStartUtc) / 3600.0;
+    if (hoursFromPhaseStart < 0.0) hoursFromPhaseStart = 0.0;
+
     // ── 5. Next main phase (New / First Quarter / Full / Last Quarter) ────────
     // Scan forward for the first day that belongs to a main phase different
     // from today's.  If today is itself a main phase the scan naturally skips
     // trailing days of the same 3-day block.
     int nextMainOffset   = -1;
     int nextMainPhaseIdx = -1;
-    for (int i = 2; i < WINDOW; i++)
+    for (int i = TODAY_IDX + 1; i < WINDOW; i++)
     {
         if (PgIsMainPhase(days[i].phaseIndex) && days[i].phaseIndex != todayPhase)
         {
-            nextMainOffset   = i - 1;
+            nextMainOffset   = i - TODAY_IDX;
             nextMainPhaseIdx = days[i].phaseIndex;
             break;
         }
@@ -342,11 +358,11 @@ inline MoonPhase ComputeMoonPhase()
     // ── 6. Next full moon ─────────────────────────────────────────────────────
     // First day of the next Full-Moon block (strictly after today).
     std::time_t nextFullMoonTime = 0;
-    for (int i = 2; i < WINDOW; i++)
+    for (int i = TODAY_IDX + 1; i < WINDOW; i++)
     {
         if (days[i].phaseIndex == PH_FULL_MOON && days[i-1].phaseIndex != PH_FULL_MOON)
         {
-            nextFullMoonTime = todayMidnightUtc + (std::time_t)(i - 1) * 86400;
+            nextFullMoonTime = todayMidnightUtc + (std::time_t)(i - TODAY_IDX) * 86400;
             break;
         }
     }
@@ -360,7 +376,8 @@ inline MoonPhase ComputeMoonPhase()
     m.phaseName        = PG_PHASE_NAMES[todayPhase];
     m.nextMainName     = (nextMainPhaseIdx >= 0) ? PgMainPhaseName(nextMainPhaseIdx) : L"";
     m.daysToNext       = daysToNext;
-    m.hoursToNextPhase = hoursToNextPhase;
+    m.hoursToNextPhase    = hoursToNextPhase;
+    m.hoursFromPhaseStart = hoursFromPhaseStart;
     m.nextPhaseName    = (nextPhaseIdx >= 0) ? PG_PHASE_NAMES[nextPhaseIdx]
                                              : PG_PHASE_NAMES[(todayPhase + 1) % 8];
     m.nextFullMoonTime = nextFullMoonTime;
