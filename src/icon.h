@@ -25,6 +25,105 @@
 //
 // Caller owns the returned HICON and must DestroyIcon() it.
 // ============================================================================
+// ============================================================================
+// CreateGHIcon
+//
+// Renders a SIZE x SIZE icon: a filled dark circle with "GH" in white.
+// Used as the application window / taskbar icon.
+// Caller must DestroyIcon() the returned handle.
+// ============================================================================
+inline HICON CreateGHIcon(int size = 32)
+{
+    HDC hdcScreen = GetDC(nullptr);
+    HDC hdc       = CreateCompatibleDC(hdcScreen);
+
+    BITMAPV5HEADER bi = {};
+    bi.bV5Size        = sizeof(bi);
+    bi.bV5Width       = size;
+    bi.bV5Height      = -size;
+    bi.bV5Planes      = 1;
+    bi.bV5BitCount    = 32;
+    bi.bV5Compression = BI_BITFIELDS;
+    bi.bV5RedMask     = 0x00FF0000;
+    bi.bV5GreenMask   = 0x0000FF00;
+    bi.bV5BlueMask    = 0x000000FF;
+    bi.bV5AlphaMask   = 0xFF000000;
+
+    void*   pbits = nullptr;
+    HBITMAP hbm   = CreateDIBSection(hdcScreen, reinterpret_cast<BITMAPINFO*>(&bi),
+                                      DIB_RGB_COLORS, &pbits, nullptr, 0);
+    ReleaseDC(nullptr, hdcScreen);
+    if (!hbm) { DeleteDC(hdc); return nullptr; }
+
+    HBITMAP hOld = (HBITMAP)SelectObject(hdc, hbm);
+
+    // Clear to transparent
+    RECT all = { 0, 0, size, size };
+    HBRUSH hClear = CreateSolidBrush(RGB(0, 0, 0));
+    FillRect(hdc, &all, hClear);
+    DeleteObject(hClear);
+
+    // Filled dark-blue circle
+    HBRUSH hCircle = CreateSolidBrush(RGB(28, 48, 96));
+    HPEN   hPen    = CreatePen(PS_SOLID, 1, RGB(70, 110, 200));
+    SelectObject(hdc, hCircle);
+    SelectObject(hdc, hPen);
+    SetBkMode(hdc, TRANSPARENT);
+    Ellipse(hdc, 1, 1, size - 1, size - 1);
+    DeleteObject(hCircle);
+    DeleteObject(hPen);
+
+    // "GH" text centred
+    int    ptSize = -(size * 10 / 32);   // scale with icon size
+    HFONT  hFont  = CreateFontW(ptSize, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                 CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Arial");
+    HFONT  hOldF  = (HFONT)SelectObject(hdc, hFont);
+    SetTextColor(hdc, RGB(255, 255, 255));
+
+    RECT tr = { 0, 0, size, size };
+    DrawTextW(hdc, L"GH", 2, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+    SelectObject(hdc, hOldF);
+    DeleteObject(hFont);
+
+    // Fix alpha: pixels inside the circle should be fully opaque,
+    // pixels that remain 0x00000000 stay transparent.
+    DWORD* px = static_cast<DWORD*>(pbits);
+    float  cx = size / 2.0f, cy = size / 2.0f, r = size / 2.0f - 1.5f;
+    for (int y = 0; y < size; ++y)
+    {
+        for (int x = 0; x < size; ++x)
+        {
+            float dx   = x - cx, dy = y - cy;
+            float dist = std::sqrtf(dx*dx + dy*dy);
+            DWORD& p   = px[y * size + x];
+            if (dist <= r)
+            {
+                // Force full alpha; GDI wrote RGB but left A=0
+                p |= 0xFF000000;
+            }
+            else
+            {
+                p = 0; // transparent outside circle
+            }
+        }
+    }
+
+    SelectObject(hdc, hOld);
+    DeleteDC(hdc);
+
+    HBITMAP hMask = CreateBitmap(size, size, 1, 1, nullptr);
+    ICONINFO ii   = {};
+    ii.fIcon      = TRUE;
+    ii.hbmColor   = hbm;
+    ii.hbmMask    = hMask;
+    HICON hIcon   = CreateIconIndirect(&ii);
+    DeleteObject(hbm);
+    DeleteObject(hMask);
+    return hIcon;
+}
+
 inline HICON CreateMoonIcon(double phaseFrac)
 {
     static constexpr int   SIZE = 32;
