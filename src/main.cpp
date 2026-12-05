@@ -104,9 +104,9 @@ static const MushroomDetails* FindMushroomDetails(const wchar_t* key)
 
 // ============================================================================
 // In-game time constants and state
-// 1 real minute = 16 in-game minutes  (90 real min = 1 in-game day of 1440 min)
+// 1 real minute = 12 in-game minutes  (120 real min = 1 in-game day of 1440 min)
 // ============================================================================
-static constexpr double INGAME_MINS_PER_REAL_MIN = (24.0 * 60.0) / 90.0; // = 16.0
+static constexpr double INGAME_MINS_PER_REAL_MIN = (24.0 * 60.0) / 120.0; // = 12.0
 
 static time_t g_syncRealTime      = 0;
 static int    g_syncInGameMinutes = 0;   // in-game minutes (0-1439) at sync instant
