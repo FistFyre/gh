@@ -19,6 +19,8 @@
 #include "moon.h"
 #include "icon.h"
 
+#define IDI_APPICON 1
+
 // ============================================================================
 // Mushroom farming data (indexed by MoonPhase::phaseIndex 0–7)
 // Source: in-game moon-phase farming chart
@@ -1121,6 +1123,13 @@ static void ShowChart()
     g_hChart = CreateWindowExW(0, L"MoonPhaseChart", L"Mushroom Farming",
                                WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 900, 940,
                                nullptr, nullptr, g_hInst, nullptr);
+    if (g_hGHIcon)
+    {
+        HICON hLarge = (HICON)LoadImageW(g_hInst, MAKEINTRESOURCEW(IDI_APPICON),
+                                         IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR);
+        SendMessageW(g_hChart, WM_SETICON, ICON_BIG,   (LPARAM)(hLarge ? hLarge : g_hGHIcon));
+        SendMessageW(g_hChart, WM_SETICON, ICON_SMALL, (LPARAM)g_hGHIcon);
+    }
     ShowWindow(g_hChart, SW_SHOW);
     UpdateWindow(g_hChart);
 }
@@ -1227,8 +1236,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
     // Load persisted sync + alarms
     LoadRegistryState();
 
-    // GH app icon (used by chart window + alt-tab)
-    g_hGHIcon = CreateGHIcon(32);
+    // GH app icon – loaded from embedded resource (also sets the .exe icon in Explorer)
+    g_hGHIcon = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APPICON),
+                                  IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR);
 
     // Main tray window class
     WNDCLASSEXW wc = {};

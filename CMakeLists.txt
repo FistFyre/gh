@@ -10,6 +10,7 @@ file(GLOB_RECURSE SOURCES "src/*.*")
 add_executable(gh WIN32
     src/main.cpp
     src/app.manifest
+    src/resource.rc
 )
 
 target_include_directories(gh PRIVATE src)
